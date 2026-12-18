@@ -1,0 +1,36 @@
+name: AgentRinse integration test
+on:
+  push:
+    branches: [proof/agentrinse-toolbox-installed-audit]
+permissions:
+  contents: read
+jobs:
+  toolbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the upstream validation gates
+        run: |
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+          make gates
+      - name: Check Go bindings and tests
+        run: make go-check
+      - name: Check the pinned package and installer scripts
+        run: |
+          pin=$(awk -F'"' '/^  RENOVATE_VERSION:/ {print $2; exit}' .github/workflows/ci.yml)
+          if [ -z "$pin" ]; then pin=$(sed -nE "s/^[[:space:]]+RENOVATE_VERSION: ['\"]?([^'\"[:space:]]+).*/\1/p" .github/workflows/ci.yml | head -1); fi
+          test -n "$pin"
+          npx --yes --package "renovate@$pin" renovate-config-validator renovate.json
+          find internal/build/assets -name '*.sh' ! -name 'zshrc.sh' -print0 | xargs -0 shellcheck -S error
+          make go-test-one PKG=./internal/devrules
+          make check-links
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and smoke-test the complete image
+        run: make test
+      - name: Run the daemon integration gates
+        run: make go-dockergate FULL=toolbox-local:build
